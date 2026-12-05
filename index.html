@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Community Relief – Team A</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--tx:#17211e;--mut:#64706c;--bd:#dce3e0;--ac:#0b6b5c;--acx:#fff;--ok:#157f3b;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111816;--card:#18211e;--tx:#e6eeeb;--mut:#92a19b;--bd:#2a3733;--ac:#3dd6bd;--acx:#06201b;--ok:#5fe08a;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 18px;background:var(--card);border-bottom:1px solid var(--bd)}
+h1{font-size:17px;margin:0}h2{font-size:16px;margin:0 0 10px}
+main{max-width:980px;margin:0 auto;padding:16px}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+button,select,input{font:inherit;color:var(--tx)}
+button{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:6px 12px;cursor:pointer}
+button.p,nav button.on{background:var(--ac);color:var(--acx);border-color:var(--ac)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+input,select{background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;width:100%}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end}
+label{font-size:13px;color:var(--mut);display:block;margin-bottom:2px}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--bd);vertical-align:top}th{color:var(--mut);font-weight:600}
+.b{padding:1px 8px;border-radius:10px;font-size:12px;border:1px solid currentColor;white-space:nowrap}
+.Approved,.Active,.ok,.allowed{color:var(--ok)}.Rejected,.Suspended,.no,.denied{color:var(--bad)}
+.mut{color:var(--mut)}.login{max-width:360px;margin:8vh auto}.login .grid{grid-template-columns:1fr}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:8px 16px;border-radius:8px;display:none;max-width:90vw;z-index:5}
+details summary{cursor:pointer;color:var(--ac)}
+</style></head>
+<body>
+<div id="app"></div><div id="toast" role="status"></div>
+<script>
+/* GUI only. Every rule, permission and record comes from the Java server (ReliefServer.java). */
+let token = null, me = null, tab = '';
+const $ = s => document.querySelector(s);
+const val = id => $('#' + id).value;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const can = a => me.can.includes(a);
+function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 3500); }
+
+async function call(path, method = 'GET', data) {
+  const opt = { method, headers: { 'X-Token': token || '' } };
+  if (method === 'POST') { opt.headers['Content-Type'] = 'application/x-www-form-urlencoded'; opt.body = new URLSearchParams(data || {}).toString(); }
+  let r, j;
+  try { r = await fetch(path, opt); j = await r.json(); } catch (e) { throw new Error('Cannot reach the Java server. Is it running?'); }
+  if (r.status === 401 && path !== '/api/login') { token = null; me = null; }
+  if (!r.ok) throw new Error(j.error || 'Request failed');
+  return j;
+}
+async function act(fn, msg) {
+  try { const r = await fn(); if (msg) toast(typeof msg === 'function' ? msg(r) : msg); } catch (e) { toast(e.message); }
+  await render();
+}
+async function doLogin() {
+  try { const r = await call('/api/login', 'POST', { username: val('u'), password: val('p') }); token = r.token; me = r; tab = ''; }
+  catch (e) { toast(e.message); }
+  render();
+}
+async function logout() { try { await call('/api/logout', 'POST'); } catch (e) {} token = null; me = null; render(); }
+
+function renderLogin() {
+  $('#app').innerHTML = `<div class="card login"><h1>Community Relief System</h1>
+    <p class="mut">Fictional demo data only. Not a live emergency-response service.</p>
+    <div class="grid"><div><label for="u">Username</label><input id="u" value="coord"></div>
+    <div><label for="p">Password</label><input id="p" type="password" value="1234"></div>
+    <button class="p" onclick="doLogin()">Log in</button></div>
+    <p class="mut" style="font-size:13px">Demo users (password 1234): coord, partner, warehouse, donor, volunteer</p></div>`;
+}
+async function render() {
+  if (!me) return renderLogin();
+  const t = [];
+  if (can('listPartners')) t.push(['partners', 'Partners']);
+  if (can('listVolunteers')) t.push(['volunteers', 'Volunteers']);
+  if (can('listRequests')) t.push(['requests', 'Requests']);
+  t.push(['log', 'Access log']);
+  if (!t.find(x => x[0] === tab)) tab = t[0][0];
+  let body = '';
+  try { body = await { partners: viewPartners, volunteers: viewVolunteers, requests: viewRequests, log: viewLog }[tab](); }
+  catch (e) { toast(e.message); if (!me) return renderLogin(); }
+  $('#app').innerHTML = `<header><h1>Community Relief · Team A</h1>
+    <span>${esc(me.name)} <span class="b mut">${esc(me.role)}</span> <button onclick="logout()">Log out</button></span></header>
+    <main><nav>${t.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" onclick="tab='${k}';render()">${l}</button>`).join('')}</nav>${body}</main>`;
+}
+
+async function viewPartners() {
+  const list = await call('/api/partners');
+  const rows = list.map(p => `<tr><td>${p.id}</td><td>${esc(p.name)}</td><td>${esc(p.contact)}</td>
+    <td><span class="b ${p.status}">${p.status}</span></td>
+    <td>${can('togglePartner') ? `<button onclick="act(()=>call('/api/partners/toggle','POST',{id:'${p.id}'}))">${p.status === 'Active' ? 'Suspend' : 'Activate'}</button>` : ''}</td></tr>`).join('');
+  return `${can('addPartner') ? `<div class="card"><h2>Register partner organization</h2><div class="grid">
+    <div><label for="pn">Name</label><input id="pn"></div><div><label for="pc">Contact</label><input id="pc"></div>
+    <button class="p" onclick="act(()=>call('/api/partners','POST',{name:val('pn'),contact:val('pc')}),'Partner registered')">Add partner</button></div></div>` : ''}
+  <div class="card tw"><h2>Partner organizations</h2><table><tr><th>ID</th><th>Name</th><th>Contact</th><th>Status</th><th></th></tr>${rows}</table></div>`;
+}
+async function viewVolunteers() {
+  const list = await call('/api/volunteers');
+  const edit = can('updateAvailability'), duty = can('assignDuty');
+  const rows = list.map(v => `<tr><td>${v.id}</td><td>${esc(v.name)}</td>
+    <td>${edit ? `<input id="av${v.id}" value="${esc(v.availability)}" style="width:150px"> <button onclick="act(()=>call('/api/volunteers/availability','POST',{id:'${v.id}',availability:val('av${v.id}')}),'Availability saved')">Save</button>` : esc(v.availability)}</td>
+    <td>${duty ? `<select onchange="act(()=>call('/api/volunteers/duty','POST',{id:'${v.id}',duty:this.value}),'Role updated')">${['none', 'intake', 'review', 'dispatch'].map(d => `<option ${d === v.duty ? 'selected' : ''}>${d}</option>`).join('')}</select>` : esc(v.duty)}</td></tr>`).join('');
+  return `${can('registerVolunteer') ? `<div class="card"><h2>Register volunteer</h2><div class="grid">
+    <div><label for="vn">Name</label><input id="vn"></div><div><label for="va">Availability</label><input id="va" placeholder="Sat, Sun"></div>
+    <button class="p" onclick="act(()=>call('/api/volunteers','POST',{name:val('vn'),availability:val('va')}),'Volunteer registered')">Add volunteer</button></div></div>` : ''}
+  <div class="card tw"><h2>Volunteers</h2><table><tr><th>ID</th><th>Name</th><th>Availability</th><th>Duty (intake / review / dispatch)</th></tr>${rows}</table></div>`;
+}
+async function viewRequests() {
+  const list = await call('/api/requests');
+  const partners = me.role === 'coordinator' ? await call('/api/partners') : [];
+  const form = can('submitRequest') ? `<div class="card"><h2>New assistance request</h2><div class="grid">
+    ${me.role === 'coordinator' ? `<div><label for="rp">Partner</label><select id="rp">${partners.map(p => `<option value="${p.id}">${esc(p.name)} (${p.status})</option>`).join('')}</select></div>` : ''}
+    <div><label for="rt">Type</label><select id="rt"><option>Food</option><option>Hygiene</option><option>Shelter</option></select></div>
+    <div><label for="rn">People</label><input id="rn" type="number" min="0" value="10"></div>
+    <div><label for="rq">Quantity</label><input id="rq" type="number" min="0" value="20"></div>
+    <div><label for="ru">Urgency</label><select id="ru"><option>low</option><option selected>medium</option><option>high</option></select></div>
+    <div><label for="rl">Location (shelter only)</label><input id="rl"></div>
+    <div><label for="rj">Justification (needed if high)</label><input id="rj"></div>
+    <button class="p" onclick="submitReq()">Submit request</button></div></div>` : '';
+  const rows = list.map(r => `<tr><td>${r.id}</td><td>${r.type}<br><span class="mut">${r.createdAt}</span></td><td>${esc(r.partner || '—')}</td>
+    <td>${r.people} ppl · qty ${r.quantity}<br><span class="mut">${esc(r.urgency)}</span></td>
+    <td><span class="b ${r.status}">${r.status}</span><br>${esc(r.reason)}
+    <details><summary>Verification trace</summary>${r.trace.map(s => `<div class="${s.startsWith('[OK]') ? 'ok' : 'no'}">${esc(s)}</div>`).join('')}</details></td>
+    <td>${can('reverify') && r.status === 'Rejected' ? `<button onclick="act(()=>call('/api/requests/reverify','POST',{id:'${r.id}'}),'Re-verified')">Re-verify</button>` : ''}</td></tr>`).join('');
+  return form + `<div class="card tw"><h2>Requests</h2>${rows ? `<table><tr><th>ID</th><th>Type</th><th>Partner</th><th>Details</th><th>Verification result</th><th></th></tr>${rows}</table>` : '<p class="mut">No requests yet. Submit one above.</p>'}</div>`;
+}
+function submitReq() {
+  act(() => call('/api/requests', 'POST', { type: val('rt'), partnerId: $('#rp') ? val('rp') : '', people: val('rn'), quantity: val('rq'),
+    urgency: val('ru'), location: val('rl'), justification: val('rj') }), r => `${r.id}: ${r.status}${r.status === 'Rejected' ? ' – ' + r.reason : ''}`);
+}
+async function viewLog() {
+  const log = await call('/api/log');
+  return `<div class="card"><h2>Proxy access log</h2><p class="mut">Every call goes through the Java proxy first.${can('addPartner') ? '' : ' Try something your role cannot do:'}</p>
+    ${can('addPartner') ? '' : `<button onclick="act(()=>call('/api/partners','POST',{name:'Intruder'}))">Try to register a partner</button>`}</div>
+    <div class="card tw"><table><tr><th>Time</th><th>User</th><th>Action</th><th>Result</th></tr>
+    ${log.slice(0, 40).map(l => `<tr><td>${l[0]}</td><td>${esc(l[1])} (${esc(l[2])})</td><td>${esc(l[3])}</td><td class="${l[4]}">${l[4]}</td></tr>`).join('')}</table></div>`;
+}
+render();
+</script></body></html>
